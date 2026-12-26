@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "v_edit"
+description = "A text editor that switches between nano, neovim, emacs and terminal modes"
+readme = "README.md"
+requires-python = ">=3.9"
+dynamic = ["version"]
+dependencies = ["pyte>=0.8.1"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+v_edit = "v_edit.__main__:main"
+
+[tool.setuptools]
+packages = ["v_edit"]
+
+[tool.setuptools.dynamic]
+version = {attr = "v_edit.__version__"}

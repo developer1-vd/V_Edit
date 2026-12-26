@@ -1,0 +1,232 @@
+"""Editor state shared by every mode. Has no screen code, so tests can drive it."""
+import os
+
+from .buffer import Buffer
+from .emacs import Emacs
+from .nano import Nano
+from .vim import Vim
+
+MODES = ("nano", "neovim", "emacs", "terminal")
+SWITCH_KEYS = {**{f"<f{i + 1}>": m for i, m in enumerate(MODES)},
+               **{f"M-{i + 1}": m for i, m in enumerate(MODES)}}
+
+HELP = """\
+V_Edit: one buffer, four modes. (Close this buffer to get back.)
+
+  F1 / Alt-1   nano
+  F2 / Alt-2   neovim
+  F3 / Alt-3   emacs
+  F4 / Alt-4   terminal: a real shell below your file. Press again to hide it.
+  F5           zoom the terminal to full height, and back
+
+Text, undo history, clipboard and last search carry over between modes.
+
+NANO      ^O write  ^X exit  ^W search  ^\\ replace  ^K cut  ^U paste  M-A mark
+          M-6 copy  M-U undo  M-E redo  ^_ go to line  ^R insert file
+          M-, / M-. previous / next buffer   M-N line numbers
+
+NEOVIM    motions, counts, operators, text objects, registers, marks, macros,
+          visual and visual-line, dot repeat, / ? n N * #
+          :w :q :wq :x :e :bn :bp :b :ls :bd :r :s :d :m :t :normal :noh
+          :set number   :!command   :nano :emacs :term
+
+EMACS     C-x C-s save  C-x C-f open  C-x C-c quit  C-x b switch buffer
+          C-SPC mark  C-w cut  M-w copy  C-y yank  M-y yank older
+          C-s / C-r search  M-% replace  C-/ undo  M-_ redo  C-u count  M-x
+
+TERMINAL  Shift-PgUp / Shift-PgDn scroll. All other keys go to the shell.
+"""
+
+
+class App:
+    def __init__(self, paths=(), mode="nano", terminal=None):
+        self.msg = ""
+        self.prompt = None          # (label, text, cursor) while asking for input
+        self.hl = None              # compiled regex to highlight
+        self.numbers = False
+        self.height = 24            # rows of text visible; kept current by the UI
+        self.quit = False
+        self.clips = []             # shared clipboard ring of (text, linewise)
+        self.last_search = ""
+        self.last_sub = None
+        self.history = {}
+        self.new_terminal = terminal    # factory, supplied by the UI
+        self.term = None
+        self.term_shown = self.term_zoom = False
+        self.buffers, self.index = [], 0
+        for p in paths:
+            self.open(p)
+        if not self.buffers:
+            self.open(None)
+        self.index = 0
+        self.keymaps = {}
+        self.editor = "nano"        # editing mode to return to from the terminal
+        self.mode = None
+        self._pending = None
+        self._set_mode(mode)
+
+    # ---- buffers ----------------------------------------------------------------
+    @property
+    def buf(self):
+        return self.buffers[self.index]
+
+    def open(self, path):
+        if path:
+            path = os.path.expanduser(path)
+            for i, b in enumerate(self.buffers):
+                if b.path and os.path.realpath(b.path) == os.path.realpath(path):
+                    return self.select(i)
+        try:
+            b = Buffer(path)
+        except OSError as e:
+            self.msg = f"{path}: {e.strerror}"
+            return
+        blank = [x for x in self.buffers if not x.path and not x.modified and x.lines == [""]]
+        self.buffers = [x for x in self.buffers if x not in blank] + [b]
+        self.index = len(self.buffers) - 1
+        if path and not os.path.exists(path):
+            self.msg = f"{b.name}: new file"
+
+    def select(self, i):
+        self.index = i % len(self.buffers)
+
+    def cycle_buffer(self, d):
+        self.select(self.index + d)
+        self.msg = f"Switched to {self.buf.name}"
+
+    def close_buffer(self, quit_last=True):
+        del self.buffers[self.index]
+        if not self.buffers:
+            if quit_last:
+                self.quit = True
+            self.buffers = [Buffer()]
+        self.index = max(0, self.index - 1)
+
+    def show_help(self):
+        b = Buffer()
+        b.lines = HELP.rstrip("\n").split("\n")
+        b.path = None
+        b.title = "[Help]"
+        self.buffers.append(b)
+        self.index = len(self.buffers) - 1
+
+    # ---- clipboard -----------------------------------------------------------------
+    def copy(self, text, linewise=False):
+        if text:
+            self.clips = self.clips[-59:] + [(text, linewise)]
+
+    @property
+    def clip(self):
+        return self.clips[-1] if self.clips else ("", False)
+
+    # ---- view helpers ------------------------------------------------------------------
+    def center(self):
+        self.buf.top = max(0, self.buf.cur[0] - self.height // 2)
+
+    def toggle_numbers(self):
+        self.numbers = not self.numbers
+
+    # ---- modes ---------------------------------------------------------------------------
+    @property
+    def keymap(self):
+        return self.keymaps[self.editor]
+
+    def switch(self, mode):
+        """Request a mode change; applied once the current key is finished."""
+        self._pending = mode
+
+    def _set_mode(self, mode):
+        if mode == self.mode:
+            if mode == "terminal":      # pressed again: hide the panel
+                self.term_shown = False
+                mode = self.editor
+            else:
+                return
+        old, self.mode = self.mode, mode
+        self.prompt = None
+        if self.editor in self.keymaps:
+            self.keymap.stop()
+        if mode == "terminal":
+            if not self._start_terminal():
+                self.mode = mode = old if old in MODES[:3] else self.editor
+        else:
+            self.editor = mode
+            if old == "terminal":
+                self.check_disk()
+        if self.editor not in self.keymaps:
+            self.keymaps[self.editor] = {"nano": Nano, "neovim": Vim, "emacs": Emacs}[self.editor](self)
+        else:
+            self.keymap.start()
+        if self.mode == "terminal":
+            self.buf.commit()
+
+    def _start_terminal(self):
+        if self.term and self.term.alive:
+            self.term_shown = True
+            return True
+        try:
+            self.term = self.new_terminal()
+            self.term_shown = True
+            return True
+        except Exception as e:
+            self.msg = f"Cannot start a terminal: {e}"
+            return False
+
+    def run_in_terminal(self, command):
+        if self._start_terminal():
+            self.term.write(command.encode() + b"\r")
+            self.switch("terminal")
+
+    def terminal_closed(self):
+        self.term_shown = self.term_zoom = False
+        self.term = None
+        if self.mode == "terminal":
+            self._set_mode(self.editor)
+
+    def check_disk(self):
+        """Pick up changes made to open files by programs run in the terminal."""
+        for b in self.buffers:
+            if b.path and b.changed_on_disk():
+                if b.modified:
+                    self.msg = f"{b.name} changed on disk, but has unsaved edits here"
+                    continue
+                try:
+                    b.reload()
+                    self.msg = f"{b.name} changed on disk; reloaded"
+                except OSError as e:
+                    self.msg = f"{b.path}: {e.strerror}"
+
+    # ---- input -------------------------------------------------------------------------------
+    def handle(self, key, raw=b""):
+        self.msg = ""
+        if key in SWITCH_KEYS:
+            self.switch(SWITCH_KEYS[key])
+        elif key == "<f5>":
+            if self.term_shown:
+                self.term_zoom = not self.term_zoom
+        elif self.mode == "terminal":
+            if key in ("S-<pgup>", "S-<pgdn>"):
+                half = max(1, self.term.screen.lines // 2)
+                self.term.scroll(half if key == "S-<pgup>" else -half)
+            else:
+                self.term.send_key(key, raw)
+        else:
+            self.keymap.feed(key)
+        if self._pending:
+            mode, self._pending = self._pending, None
+            self._set_mode(mode)
+        self.buf.cur = self.buf.clamp(self.buf.cur)
+
+    def rescue(self):
+        """Dump unsaved buffers next to their files after a crash or hangup."""
+        saved = []
+        for b in self.buffers:
+            if b.modified:
+                path = os.path.abspath((b.path or "unnamed") + ".v_edit-rescue")
+                try:
+                    with open(path, "wb") as f:
+                        f.write(b.encoded())
+                    saved.append(path)
+                except OSError:
+                    pass
+        return saved
