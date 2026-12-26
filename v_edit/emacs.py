@@ -42,6 +42,10 @@ class Emacs(Direct):
         if b is self.buf and b.state != version:
             self.anchor = None      # editing deactivates the region
 
+    def mouse_drag(self, start, pos):
+        super().mouse_drag(start, pos)
+        self.mark = start
+
     def dispatch(self, k):
         self._typing = False
         if k in ("C-x", "<esc>", "M-g"):
@@ -333,6 +337,7 @@ class Emacs(Direct):
         "kill-buffer": kill_buffer, "switch-to-buffer": switch_buffer, "goto-line": goto_line,
         "query-replace": replace, "undo": undo, "undo-redo": redo, "mark-whole-buffer": select_all,
         "display-line-numbers-mode": lambda s: s.app.toggle_numbers(),
+        "xterm-mouse-mode": lambda s: s.app.toggle_mouse(),
         "font-lock-mode": lambda s: s.app.toggle_syntax(),
         "save-buffers-kill-terminal": exit, "help": lambda s: s.app.show_help(),
         "nano": lambda s: s.app.switch("nano"), "neovim": lambda s: s.app.switch("neovim"),

@@ -161,6 +161,20 @@ class Terminal:
             raw = b"\x1bO" + raw[-1:]       # application cursor keys
         self.write(raw)
 
+    def send_mouse(self, ev, x, y):
+        """Report a mouse event at cell x, y. False if the program didn't ask for it."""
+        modes = self.screen.mode
+        drag = 1002 << 5 in modes or 1003 << 5 in modes
+        if not drag and 1000 << 5 not in modes:
+            return False
+        if ev.motion and not drag:
+            return True
+        if 1006 << 5 in modes:
+            self.write(b"\x1b[<%d;%d;%d%c" % (ev.code, x + 1, y + 1, b"m" if ev.release else b"M"))
+        elif x < 223 and y < 223:
+            self.write(b"\x1b[M" + bytes([32 + (ev.code | 3 if ev.release else ev.code) & 255, 33 + x, 33 + y]))
+        return True
+
     def read(self):
         """Process pending output; clears `alive` when the shell exits."""
         try:

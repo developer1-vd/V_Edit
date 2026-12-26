@@ -9,7 +9,8 @@ import unicodedata
 from pyte.graphics import FG_BG_256
 
 from .app import MODES, App
-from .keys import Decoder
+from .keys import Decoder, Mouse
+from .mouse import MouseHandler
 from .syntax import Highlighter
 from .terminal import Terminal
 
@@ -97,6 +98,10 @@ class UI:
             self.styles["comment"] = self.attr(GREY)
         self.size = scr.getmaxyx()
         self.app = App(paths, mode, terminal=self.make_terminal)
+        self.tabs = []          # (start, end) columns of the mode names in the header
+        self.shortcuts = []     # (row, start, end, key) of nano's clickable shortcuts
+        self.mouse = MouseHandler(self)
+        self.mouse_on = False
 
     # ---- helpers ----------------------------------------------------------------
     def attr(self, fg=-1, bg=-1, extra=0):
@@ -153,6 +158,13 @@ class UI:
         t = max(1, min(free - 2, free // 2))
         return free - t - 1, t      # one row for the divider
 
+    def terminal_top(self):
+        rows = self.split()[0]
+        return 1 + rows + (1 if rows else 0)
+
+    def gutter(self):
+        return len(str(len(self.app.buf.lines))) + 2 if self.app.numbers else 0
+
     def make_terminal(self):
         h, w = self.size
         return Terminal(w, max(1, h // 2 - 2))
@@ -169,7 +181,7 @@ class UI:
             cursor = self.editor(1, rows)
             self.footer(1 + rows + (trows + 1 if trows else 0), 1 + rows)
         if trows:
-            y = 1 + rows + (1 if rows else 0)
+            y = self.terminal_top()
             if rows:
                 live = app.mode == "terminal"
                 note = f"scrolled back {app.term.offset} " if app.term.offset else ""
@@ -208,10 +220,12 @@ class UI:
         many = f" ({app.index + 1}/{len(app.buffers)})" if len(app.buffers) > 1 else ""
         self.bar(0, "", f"{'* ' if b.modified else ''}{name}{many} ")
         x = 0
+        self.tabs = []
         for i, m in enumerate(MODES):
             label = f" F{i + 1} {m} "
             on = m == app.mode
             self.put(0, x, label, curses.A_BOLD if on else curses.A_REVERSE)
+            self.tabs.append((x, x + len(label)))
             x += len(label)
 
     def editor(self, y0, rows):
@@ -221,7 +235,7 @@ class UI:
         if r < b.top or r >= b.top + rows:
             far = r < b.top - rows or r >= b.top + 2 * rows
             b.top = max(0, r - rows // 2) if far else (r if r < b.top else r - rows + 1)
-        gutter = len(str(len(b.lines))) + 2 if app.numbers else 0
+        gutter = self.gutter()
         view = max(1, w - gutter)
         cells, total = layout(b.lines[r])
         cx = cells[c][0] if c < len(cells) else total
@@ -295,10 +309,13 @@ class UI:
         self.bar(y, left, f"{r + 1},{c + 1}  {pct} ")
         self.put(y + 1, 0, app.msg or (km.status() if app.editor == "neovim" and app.mode != "terminal" else ""),
                  0 if app.msg else curses.A_BOLD)
+        self.shortcuts = []
         for i, items in enumerate(km.help_lines()):
             step = max(12, self.size[1] // len(items))
             for j, (key, what) in enumerate(items):
                 if (j + 1) * step <= self.size[1] + step // 2:
+                    name = "C-" + key[1:].lower() if key[0] == "^" else "M-" + key[2:].lower()
+                    self.shortcuts.append((y + 2 + i, j * step, (j + 1) * step, name))
                     self.put(y + 2 + i, j * step, key, curses.A_REVERSE)
                     self.put(y + 2 + i, j * step + len(key) + 1, what[:step - len(key) - 2])
 
@@ -338,6 +355,7 @@ class UI:
         self.write_tty(b"\x1b[?2004h")
         try:
             while not app.quit:
+                self.set_mouse(app.mouse)
                 self.draw()
                 reads, writes = [0, wake_r], []
                 if app.term:
@@ -366,14 +384,24 @@ class UI:
                 elif not ready and not writable:
                     keys = dec.flush()
                 for key, raw in keys:
-                    app.handle(key, raw)
+                    if isinstance(key, Mouse):
+                        self.mouse.handle(key)
+                    else:
+                        app.handle(key, raw)
                     if app.quit:
                         break
         finally:
             signal.set_wakeup_fd(-1)
+            self.set_mouse(False)
             self.write_tty(b"\x1b[?2004l")
             if app.term:
                 app.term.close()
+
+    def set_mouse(self, on):
+        """Ask the outer terminal for clicks, drags and wheel (SGR encoding)."""
+        if on != self.mouse_on:
+            self.mouse_on = on
+            self.write_tty(b"\x1b[?1002h\x1b[?1006h" if on else b"\x1b[?1006l\x1b[?1002l")
 
     @staticmethod
     def write_tty(data):

@@ -63,7 +63,18 @@ using your terminal's own colour theme. Turn it off or on with `M-Y` in nano,
 `:syntax off` / `:syntax on` in neovim, or `M-x font-lock-mode` in emacs. Files
 over 2 million characters, or with a line over 5,000, stay plain.
 
-There is no mouse support yet.
+## Mouse
+
+- Click a mode name at the top to switch to it, or a shortcut in nano's bar to run it.
+- Click in the text to move the cursor. Drag, double-click (word) or triple-click
+  (line) to select; then cut or copy with the current mode's own keys.
+- The wheel scrolls whichever pane it is over.
+- Click the terminal to focus it. Programs there that use the mouse get it too.
+
+To use your terminal's own selection instead, hold `Shift` while dragging
+(`Option` or `Fn` in some macOS terminals), or turn the mouse off: `M-M` in nano,
+`:set mouse=` in neovim (`:set mouse=a` to turn it on), or
+`M-x xterm-mouse-mode` in emacs.
 
 Press `^G` (nano), type `:help` (neovim) or `M-x help` (emacs) for a key summary.
 
@@ -88,7 +99,8 @@ pytest
 | `v_edit/terminal.py`              | shell on a pty, with [pyte] as the emulator |
 | `v_edit/app.py`                   | buffers, clipboard, mode switching          |
 | `v_edit/syntax.py`                | syntax colours, using [Pygments]            |
-| `v_edit/ui.py`, `v_edit/keys.py`  | drawing and keyboard input                  |
+| `v_edit/mouse.py`                 | clicks, drags and the wheel                 |
+| `v_edit/ui.py`, `v_edit/keys.py`  | drawing and input decoding                  |
 
 [Pygments]: https://pygments.org
 [pyte]: https://github.com/selectel/pyte

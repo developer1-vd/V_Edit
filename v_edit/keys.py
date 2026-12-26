@@ -20,6 +20,19 @@ class Paste(str):
     """A key event carrying bracketed-paste text."""
 
 
+class Mouse(str):
+    """A mouse event, with zero-based screen cell x, y."""
+
+    def __new__(cls, code, x, y, release):
+        self = super().__new__(cls, "<mouse>")
+        self.code, self.x, self.y = code, x, y
+        self.release = release
+        self.motion = bool(code & 32)
+        self.wheel = bool(code & 64)
+        self.button = code & ~(4 | 8 | 16 | 32)     # without modifiers and motion
+        return self
+
+
 def _plain(ch):
     o = ord(ch)
     if ch == "\r":
@@ -41,6 +54,12 @@ def _named(m):
         return f"<f{ord(linux) - 64}>"
     if ss3:
         return f"<{_FINAL[ss3]}>" if ss3 in _FINAL else None
+    if params.startswith("<"):
+        nums = params[1:].split(";")
+        if final not in "Mm" or len(nums) != 3 or not all(n.isdigit() for n in nums):
+            return None
+        code, x, y = map(int, nums)
+        return Mouse(code, x - 1, y - 1, final == "m")
     nums = [int(n) if n.isdigit() else 0 for n in params.split(";")]
     name = _TILDE.get(nums[0]) if final == "~" else _FINAL.get(final)
     if not name:
@@ -81,6 +100,12 @@ class Decoder:
                 return None, 0
             text = d[len(PASTE_START):i].decode("utf-8", "replace")
             return Paste(text.replace("\r\n", "\n").replace("\r", "\n")), i + len(PASTE_END)
+        if d.startswith(b"\x1b[M"):     # old-style mouse report: three raw bytes follow
+            if len(d) < 6:
+                return None, len(d) if final else 0
+            code, x, y = (c - 32 for c in d[3:6])
+            release = code & 3 == 3 and code < 64
+            return Mouse(code & ~3 if release else code, x - 1, y - 1, release), 6
         if d[0] == 27:
             m = _SEQ.match(d)
             if m:

@@ -122,6 +122,35 @@ class Vim(Keymap):
             return (a[0], 0), (b[0], len(self.buf.lines[b[0]])), True
         return a, (b[0], min(b[1] + 1, len(self.buf.lines[b[0]]))), False
 
+    # ---- mouse -----------------------------------------------------------------
+    def mouse_click(self, pos):
+        if self.state == "INSERT":
+            super().feed("<mouse>")     # like a cursor key: ends the undo step
+            self.buf.cur = pos
+            return
+        if self.vstart is not None or self.log:     # visual, or a half-typed command
+            super().feed("<esc>")
+        self.buf.cur = pos
+        self.fix()
+
+    def mouse_drag(self, start, pos):
+        if self.vstart is None:
+            self._start_visual(start, "v")
+        self.buf.cur = pos
+        self.fix()
+
+    def mouse_select(self, start, end, linewise):
+        self._start_visual(start, "V" if linewise else "v")
+        self.buf.cur = (end[0], max(start[1], end[1] - 1))
+        self.fix()
+
+    def _start_visual(self, start, key):
+        if self.state != "NORMAL" or self.log:
+            super().feed("<esc>")
+        self.buf.cur = start
+        self.fix()
+        super().feed(key)
+
     # ---- registers -------------------------------------------------------------
     def store(self, reg, text, linewise):
         if reg == "_":
@@ -294,9 +323,7 @@ class Vim(Keymap):
             b.move_vert(max(1, size) * c * (1 if k in ("C-d", "C-f") else -1), on_char=True)
             return False
         if k in ("C-e", "C-y"):
-            b.top = max(0, min(b.top + (c if k == "C-e" else -c), len(b.lines) - 1))
-            row = max(b.top, min(r, b.top + app.height - 1))
-            b.move_vert(row - r, on_char=True)
+            self.scroll(c if k == "C-e" else -c)
             return False
         if k == "z":
             where = yield from self.key()
@@ -1037,7 +1064,9 @@ class Vim(Keymap):
         elif name in ("noh", "nohlsearch"):
             app.hl = None
         elif name in ("se", "set"):
-            if arg in ("nu", "number", "nonu", "nonumber", "nu!", "number!"):
+            if arg in ("mouse=a", "mouse="):
+                app.mouse = arg == "mouse=a"
+            elif arg in ("nu", "number", "nonu", "nonumber", "nu!", "number!"):
                 app.numbers = not app.numbers if arg.endswith("!") else not arg.startswith("no")
             else:
                 raise Abort(f"E518: Unknown option: {arg}")

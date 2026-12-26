@@ -206,6 +206,26 @@ class Keymap:
     def page(self, d):
         self.buf.move_vert(d * max(1, self.app.height - 2))
 
+    # ---- mouse ---------------------------------------------------------------------
+    def scroll(self, n):
+        """Scroll the view n rows; the cursor moves only to stay visible."""
+        b = self.buf
+        b.top = max(0, min(b.top + n, len(b.lines) - 1))
+        row = max(b.top, min(b.cur[0], b.top + self.app.height - 1))
+        if row != b.cur[0]:
+            b.commit()
+            b.move_vert(row - b.cur[0], on_char=self.name == "neovim" and self.state != "INSERT")
+
+    def mouse_click(self, pos):
+        raise NotImplementedError
+
+    def mouse_drag(self, start, pos):
+        raise NotImplementedError
+
+    def mouse_select(self, start, end, linewise):
+        """Select start..end (end exclusive) after a double or triple click."""
+        raise NotImplementedError
+
     def literal(self, text):
         """Compile a plain-text search; lower-case text ignores case."""
         return re.compile(re.escape(text), re.I if text == text.lower() else 0)
@@ -229,6 +249,19 @@ class Direct(Keymap):
             return None
         a = self.buf.clamp(self.anchor)
         return min(a, self.buf.cur), max(a, self.buf.cur), False
+
+    def mouse_click(self, pos):
+        self.buf.commit()
+        self._typing = self._last_kill = False
+        self.anchor = None
+        self.buf.cur = pos
+
+    def mouse_drag(self, start, pos):
+        self.anchor, self.buf.cur = start, pos
+
+    def mouse_select(self, start, end, linewise):
+        self.mouse_click(end)
+        self.mouse_drag(start, self.buf.right_of(end) if linewise else end)
 
     def type_key(self, k):
         """Handle text-entry and arrow keys. Returns False if not ours."""
