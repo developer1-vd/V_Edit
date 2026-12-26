@@ -1041,6 +1041,10 @@ class Vim(Keymap):
                 app.numbers = not app.numbers if arg.endswith("!") else not arg.startswith("no")
             else:
                 raise Abort(f"E518: Unknown option: {arg}")
+        elif name in ("sy", "syn", "syntax"):
+            if arg not in ("on", "off", "enable"):
+                raise Abort("Use :syntax on or :syntax off")
+            app.syntax = arg != "off"
         elif name in ("nano", "emacs"):
             app.switch(name)
         elif name in ("te", "term", "terminal", "sh", "shell"):

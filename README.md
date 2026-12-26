@@ -19,7 +19,7 @@ pip install .
 v_edit notes.txt
 ```
 
-To run it without installing: `pip install pyte`, then `python3 -m v_edit notes.txt`.
+To run it without installing: `pip install pyte pygments`, then `python3 -m v_edit notes.txt`.
 
 Choose the starting mode with `-m neovim`, or set `V_EDIT_MODE=neovim`.
 
@@ -58,7 +58,12 @@ plugins are not used.
 - **terminal**: a real shell that can run full-screen programs, including the
   real `nvim` or `emacs`. `Shift-PgUp` / `Shift-PgDn` scroll back.
 
-There is no syntax highlighting or mouse support yet.
+Files are coloured by language, recognised from the file name or a `#!` line,
+using your terminal's own colour theme. Turn it off or on with `M-Y` in nano,
+`:syntax off` / `:syntax on` in neovim, or `M-x font-lock-mode` in emacs. Files
+over 2 million characters, or with a line over 5,000, stay plain.
+
+There is no mouse support yet.
 
 Press `^G` (nano), type `:help` (neovim) or `M-x help` (emacs) for a key summary.
 
@@ -82,6 +87,8 @@ pytest
 | `v_edit/{nano,vim,emacs}.py`      | the three keymaps                           |
 | `v_edit/terminal.py`              | shell on a pty, with [pyte] as the emulator |
 | `v_edit/app.py`                   | buffers, clipboard, mode switching          |
+| `v_edit/syntax.py`                | syntax colours, using [Pygments]            |
 | `v_edit/ui.py`, `v_edit/keys.py`  | drawing and keyboard input                  |
 
+[Pygments]: https://pygments.org
 [pyte]: https://github.com/selectel/pyte

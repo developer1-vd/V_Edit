@@ -171,5 +171,5 @@ class Nano(Direct):
         "M- ": lambda s: s.to(s.buf.bword(s.buf.cur)), "C-@": lambda s: s.to(s.buf.fword(s.buf.cur)),
         "M-,": lambda s: s.app.cycle_buffer(-1), "M-<": lambda s: s.app.cycle_buffer(-1),
         "M-.": lambda s: s.app.cycle_buffer(1), "M->": lambda s: s.app.cycle_buffer(1),
-        "M-n": lambda s: s.app.toggle_numbers(), "C-l": lambda s: s.app.center(),
+        "M-n": lambda s: s.app.toggle_numbers(), "M-y": lambda s: s.app.toggle_syntax(), "C-l": lambda s: s.app.center(),
     }

@@ -29,6 +29,7 @@ class Buffer:
         self.eol = True     # file ends with a newline
         self.was_empty = True
         self.stat = None
+        self.on_splice = None   # called as f(a, b, new_end) after each change
         self._undo, self._redo = [], []
         self._group = None
         self.state = self.saved_state = 0
@@ -125,6 +126,8 @@ class Buffer:
         new[0] = self.lines[a[0]][:a[1]] + new[0]
         new[-1] += tail
         self.lines[a[0]:b[0] + 1] = new
+        if self.on_splice:
+            self.on_splice(a, b, end)
         return end
 
     def replace(self, a, b, text):

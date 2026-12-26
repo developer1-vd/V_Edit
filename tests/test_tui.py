@@ -185,3 +185,25 @@ def test_terminal_filters_sequences_pyte_misreads(monkeypatch):
         assert not row[0].underscore and not row[2].underscore
     finally:
         t.close()
+
+
+def color_of(s, word):
+    for y, line in enumerate(s.screen.display):
+        if word in line:
+            return s.screen.buffer[y][line.index(word)].fg
+    raise AssertionError(f"{word!r} not on screen")
+
+
+def test_colours_in_every_mode(start, tmp_path):
+    f = tmp_path / "a.py"
+    f.write_text("def spam():\n    return 'text'\n")
+    s = start(str(f))
+    s.pump(0.3)
+    for key in ("\x1bOP", "\x1bOQ", "\x1bOR", "\x1bOS"):
+        s.send(key)
+        assert color_of(s, "return") == "magenta"
+        assert color_of(s, "'text'") == "green"
+    s.send("\x1bOQ:syntax off\r")
+    assert color_of(s, "return") == "default"
+    s.send("\x1bOP\x1by")
+    assert color_of(s, "return") == "magenta"

@@ -333,6 +333,7 @@ class Emacs(Direct):
         "kill-buffer": kill_buffer, "switch-to-buffer": switch_buffer, "goto-line": goto_line,
         "query-replace": replace, "undo": undo, "undo-redo": redo, "mark-whole-buffer": select_all,
         "display-line-numbers-mode": lambda s: s.app.toggle_numbers(),
+        "font-lock-mode": lambda s: s.app.toggle_syntax(),
         "save-buffers-kill-terminal": exit, "help": lambda s: s.app.show_help(),
         "nano": lambda s: s.app.switch("nano"), "neovim": lambda s: s.app.switch("neovim"),
         **{n: lambda s: s.app.switch("terminal") for n in ("terminal", "shell", "term", "eshell")},

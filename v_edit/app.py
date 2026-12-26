@@ -23,16 +23,17 @@ Text, undo history, clipboard and last search carry over between modes.
 
 NANO      ^O write  ^X exit  ^W search  ^\\ replace  ^K cut  ^U paste  M-A mark
           M-6 copy  M-U undo  M-E redo  ^_ go to line  ^R insert file
-          M-, / M-. previous / next buffer   M-N line numbers
+          M-, / M-. previous / next buffer   M-N line numbers   M-Y colours
 
 NEOVIM    motions, counts, operators, text objects, registers, marks, macros,
           visual and visual-line, dot repeat, / ? n N * #
           :w :q :wq :x :e :bn :bp :b :ls :bd :r :s :d :m :t :normal :noh
-          :set number   :!command   :nano :emacs :term
+          :set number   :syntax on/off   :!command   :nano :emacs :term
 
 EMACS     C-x C-s save  C-x C-f open  C-x C-c quit  C-x b switch buffer
           C-SPC mark  C-w cut  M-w copy  C-y yank  M-y yank older
           C-s / C-r search  M-% replace  C-/ undo  M-_ redo  C-u count  M-x
+          M-x font-lock-mode  colours on/off
 
 TERMINAL  Shift-PgUp / Shift-PgDn scroll. All other keys go to the shell.
 """
@@ -44,6 +45,7 @@ class App:
         self.prompt = None          # (label, text, cursor) while asking for input
         self.hl = None              # compiled regex to highlight
         self.numbers = False
+        self.syntax = True          # colour the text
         self.height = 24            # rows of text visible; kept current by the UI
         self.quit = False
         self.clips = []             # shared clipboard ring of (text, linewise)
@@ -125,6 +127,10 @@ class App:
 
     def toggle_numbers(self):
         self.numbers = not self.numbers
+
+    def toggle_syntax(self):
+        self.syntax = not self.syntax
+        self.msg = "Syntax highlighting " + ("on" if self.syntax else "off")
 
     # ---- modes ---------------------------------------------------------------------------
     @property

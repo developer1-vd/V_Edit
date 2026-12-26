@@ -10,6 +10,7 @@ from pyte.graphics import FG_BG_256
 
 from .app import MODES, App
 from .keys import Decoder
+from .syntax import Highlighter
 from .terminal import Terminal
 
 TAB = 8
@@ -17,6 +18,15 @@ NAMES = {"black": 0, "red": 1, "green": 2, "brown": 3, "blue": 4, "magenta": 5, 
 NAMES.update({"bright" + n: i + 8 for n, i in list(NAMES.items())})
 NAMES.update(brightyellow=11, yellow=3, bfightmagenta=13)   # (sic) pyte's own typo
 HEX = {h: i for i, h in reversed(list(enumerate(FG_BG_256)))}
+
+# Style -> (colour, attribute). The 16 basic colours follow the user's theme.
+THEME = {
+    "comment": (6, 0), "keyword": (5, 0), "string": (2, 0), "constant": (1, 0), "type": (3, 0),
+    "function": (4, curses.A_BOLD), "builtin": (6, 0), "preproc": (5, 0), "escape": (1, 0),
+    "heading": (4, curses.A_BOLD), "strong": (-1, curses.A_BOLD), "emph": (-1, curses.A_UNDERLINE),
+    "deleted": (1, 0),
+}
+GREY = 244      # for comments, where 256 colours are available
 
 
 def color_index(name):
@@ -82,6 +92,9 @@ class UI:
             curses.start_color()
             curses.use_default_colors()
             self.colors = curses.COLORS
+        self.styles = {k: self.attr(fg, -1, extra) for k, (fg, extra) in THEME.items()}
+        if self.colors >= 256:
+            self.styles["comment"] = self.attr(GREY)
         self.size = scr.getmaxyx()
         self.app = App(paths, mode, terminal=self.make_terminal)
 
@@ -116,6 +129,15 @@ class UI:
         w = self.size[1]
         gap = w - width(left) - width(right)
         self.put(y, 0, left + " " * gap + right if gap > 0 else left + " " * max(0, w - width(left)), attr)
+
+    def highlighter(self):
+        """The current buffer's highlighter, or None when colours are off."""
+        if not self.app.syntax or not self.colors:
+            return None
+        b = self.app.buf
+        if not hasattr(b, "highlighter"):
+            b.highlighter = Highlighter(b)
+        return b.highlighter
 
     # ---- geometry ------------------------------------------------------------------
     def split(self):
@@ -207,6 +229,9 @@ class UI:
             b.left = max(0, cx - view // 4)
         elif cx >= b.left + view:
             b.left = cx - view + max(1, view // 4)
+        hl = self.highlighter()
+        if hl:
+            hl.step(0.015)
         sel = app.keymap.selection() if app.mode != "terminal" else None
         for y in range(rows):
             row = b.top + y
@@ -216,13 +241,13 @@ class UI:
                 continue
             if gutter:
                 self.put(y0 + y, 0, f"{row + 1:>{gutter - 1}} ", self.attr(3))
-            self.text_line(y0 + y, gutter, view, row, sel)
+            self.text_line(y0 + y, gutter, view, row, sel, hl.rows[row] if hl else ())
         return y0 + r - b.top, gutter + cx - b.left
 
-    def text_line(self, y, x0, view, row, sel):
+    def text_line(self, y, x0, view, row, sel, spans):
         b = self.app.buf
         line = b.lines[row][:b.left + view + 1000]
-        marks = {}
+        marks = {i: self.styles[k] for s, e, k in spans for i in range(s, min(e, len(line)))}
         if self.app.hl:
             hit = self.attr(0, 3)
             for m in self.app.hl.finditer(line):
@@ -319,7 +344,10 @@ class UI:
                     reads.append(app.term.fd)
                     if app.term.wants_write:
                         writes.append(app.term.fd)
-                ready, writable, _ = select.select(reads, writes, [], 0.05 if dec.waiting else None)
+                hl = self.highlighter()
+                # Never cut the wait for the rest of an escape sequence short.
+                wait = 0.05 if dec.waiting else 0 if hl and hl.pending and not app.term_zoom else None
+                ready, writable, _ = select.select(reads, writes, [], wait)
                 if writable:
                     app.term.write()
                 if app.term and app.term.fd in ready:
