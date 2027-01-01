@@ -8,6 +8,7 @@ from .base import Abort, Direct
 class Emacs(Direct):
     name = "emacs"
     autoindent = True
+    CUT, COPY = "C-w", "M-w"
     cancel_keys = ("C-g",)
 
     def __init__(self, app):
@@ -129,6 +130,8 @@ class Emacs(Direct):
         self.kill(self.buf.bword(self.buf.cur), self.buf.cur, before=True)
 
     def yank(self, i=-1):
+        if i == -1:
+            self.app.pull()
         if not self.app.clips:
             raise Abort("Kill ring is empty")
         start = self.buf.cur
@@ -338,6 +341,7 @@ class Emacs(Direct):
         "query-replace": replace, "undo": undo, "undo-redo": redo, "mark-whole-buffer": select_all,
         "display-line-numbers-mode": lambda s: s.app.toggle_numbers(),
         "xterm-mouse-mode": lambda s: s.app.toggle_mouse(),
+        "select-enable-clipboard": lambda s: s.app.toggle_sysclip(),
         "font-lock-mode": lambda s: s.app.toggle_syntax(),
         "save-buffers-kill-terminal": exit, "help": lambda s: s.app.show_help(),
         "nano": lambda s: s.app.switch("nano"), "neovim": lambda s: s.app.switch("neovim"),

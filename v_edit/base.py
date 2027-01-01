@@ -18,6 +18,7 @@ class Abort(Exception):
 class Keymap:
     name = ""
     autoindent = False
+    CUT = COPY = ""     # keys that act on the selection
     cancel_keys = ("C-c", "C-g", "<esc>")
 
     def __init__(self, app):
@@ -313,7 +314,7 @@ class Direct(Keymap):
         text = self.buf.delete(a, b)
         if self._last_kill and self.app.clips:
             old = self.app.clips[-1][0]
-            self.app.clips[-1] = (text + old if before else old + text, False)
+            self.app.amend(text + old if before else old + text)
         else:
             self.app.copy(text)
         self.killed = True

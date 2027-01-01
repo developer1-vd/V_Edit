@@ -15,6 +15,7 @@ test = ["pytest"]
 
 [project.scripts]
 v_edit = "v_edit.__main__:main"
+v_edit-gui = "v_edit.__main__:gui_main"
 
 [tool.setuptools]
 packages = ["v_edit"]

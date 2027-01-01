@@ -33,7 +33,8 @@ class Mouse(str):
         return self
 
 
-def _plain(ch):
+def plain(ch):
+    """Key name for a single character."""
     o = ord(ch)
     if ch == "\r":
         return "<enter>"
@@ -117,10 +118,10 @@ class Decoder:
             ch, n = self._char(d[1:], final)
             if not n:
                 return None, 0
-            k = _plain(ch)
+            k = plain(ch)
             return ("C-M-" + k[2:] if len(k) > 2 and k.startswith("C-") else "M-" + k), n + 1
         ch, n = self._char(d, final)
-        return (_plain(ch), n) if n else (None, 0)
+        return (plain(ch), n) if n else (None, 0)
 
     @staticmethod
     def _char(d, final):
@@ -131,3 +132,32 @@ class Decoder:
             return d[:size].decode("utf-8"), size
         except UnicodeDecodeError:
             return codecs.decode(d[:1], "latin-1"), 1
+
+
+def encode(key):
+    """Bytes a terminal would send for a named key; the reverse of Decoder."""
+    m = re.fullmatch(r"((?:[CMS]-)*)(<\w+>|.)", key, re.S)
+    if not m:
+        return b""
+    mods, base = m.groups()
+    if base in _BYTES:
+        out = _BYTES[base]
+        if base == "<tab>" and "S-" in mods:
+            out = b"\x1b[Z"
+    elif len(base) > 1:
+        bits = ("S-" in mods) + 2 * ("M-" in mods) + 4 * ("C-" in mods)
+        final = next((c for c, n in _FINAL.items() if f"<{n}>" == base), None)
+        if final:
+            if bits:
+                return f"\x1b[1;{bits + 1}{final}".encode()
+            return (b"\x1bO" if final in "PQRS" else b"\x1b[") + final.encode()
+        num = next((n for n, name in _TILDE.items() if f"<{name}>" == base), None)
+        return f"\x1b[{num}{f';{bits + 1}' if bits else ''}~".encode() if num else b""
+    elif "C-" in mods:
+        out = bytes([ord(base.upper()) ^ 64]) if "@" <= base.upper() <= "_" else b""
+    else:
+        out = base.encode("utf-8", "replace")
+    return b"\x1b" + out if "M-" in mods and out else out
+
+
+_BYTES = {"<enter>": b"\r", "<tab>": b"\t", "<bs>": b"\x7f", "<esc>": b"\x1b"}

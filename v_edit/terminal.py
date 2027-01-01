@@ -89,6 +89,7 @@ class Stream(pyte.Stream):
 class Terminal:
     def __init__(self, cols, rows):
         self.offset = 0     # rows scrolled back
+        self.sel = None     # selected cells: (start, end), rows counted from the oldest
         self.alive = True
         self._tail = ""
         self._out = b""
@@ -96,11 +97,12 @@ class Terminal:
         self.screen = Screen(cols, rows, self.write)
         self.stream = Stream(self.screen)
         shell = os.environ.get("SHELL") or "/bin/sh"
+        env = {k: v for k, v in os.environ.items() if k not in ("LINES", "COLUMNS")}
+        env.update(TERM="xterm-256color", V_EDIT="1")
+        # Tk runs threads, so the child must do nothing but exec.
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             try:
-                env = {k: v for k, v in os.environ.items() if k not in ("LINES", "COLUMNS")}
-                env.update(TERM="xterm-256color", V_EDIT="1")
                 os.execvpe(shell, [shell], env)
             except OSError:
                 os.execv("/bin/sh", ["/bin/sh"])
@@ -153,6 +155,7 @@ class Terminal:
     def send_key(self, key, raw):
         from .keys import Paste
         self.offset = 0
+        self.sel = None
         modes = self.screen.mode
         if isinstance(key, Paste):
             text = key.replace("\n", "\r").encode("utf-8", "replace")
@@ -176,7 +179,9 @@ class Terminal:
         return True
 
     def read(self):
-        """Process pending output; clears `alive` when the shell exits."""
+        """Process pending output; clears `alive` when the shell exits.
+
+        Returns True if there was any output."""
         try:
             data = os.read(self.fd, 65536)
         except BlockingIOError:
@@ -187,8 +192,10 @@ class Terminal:
             self.close()
             return
         self.feed(data)
+        return True
 
     def feed(self, data):
+        self.sel = None     # the text may move under the selection
         text = _JUNK.sub("", self._tail + self._decode(data))
         m = _TAIL.search(text)
         self._tail = m.group() if m and len(m.group()) < 65536 else ""
@@ -214,6 +221,29 @@ class Terminal:
 
     def scroll(self, n):
         self.offset = max(0, min(self.offset + n, len(self.screen.scrollback)))
+
+    # ---- selecting output ----------------------------------------------------------
+    def select(self, y, x, extend=False):
+        """Start a selection at a visible cell, or extend it to there."""
+        here = (len(self.screen.scrollback) - self.offset + y, x)
+        self.sel = (self.sel[0] if extend and self.sel else here, here)
+
+    def is_selected(self, y, x):
+        if not self.sel or self.sel[0] == self.sel[1]:
+            return False
+        a, b = sorted(self.sel)
+        return a <= (len(self.screen.scrollback) - self.offset + y, x) <= b
+
+    def selected_text(self):
+        if not self.sel or self.sel[0] == self.sel[1]:
+            return ""
+        (r1, c1), (r2, c2) = sorted(self.sel)
+        s, back, out = self.screen, self.screen.scrollback, []
+        for r in range(r1, r2 + 1):
+            row = back[r] if r < len(back) else [s.buffer[r - len(back)][x] for x in range(s.columns)]
+            cells = row[c1 if r == r1 else 0:c2 + 1 if r == r2 else None]
+            out.append("".join(c.data for c in cells).rstrip())
+        return "\n".join(out)
 
     def rows(self):
         """Visible rows, each a list of pyte cells."""

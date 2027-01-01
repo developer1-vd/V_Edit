@@ -3,7 +3,7 @@ import re
 import pytest
 
 from v_edit.app import App
-from v_edit.keys import Decoder, Paste
+from v_edit.keys import Decoder, Paste, encode
 
 TOKEN = re.compile(r"(?:C-M-|[CMS]-)*<\w+>|C-M-.|[CM]-.|.", re.S)
 
@@ -220,6 +220,24 @@ def test_multiple_buffers(tmp_path):
     app = App([str(a), str(b)], "neovim")
     press(app, ":bn<enter>iB<esc>:wq<enter>")
     assert app.quit and b.read_text() == "B\n"
+
+
+def test_nano_escape_means_alt():
+    assert text(press(app_with("foo", "nano"), "xy <esc>u")) == "foo"
+
+
+def test_paste_replaces_visual_selection():
+    app = press(app_with("foo bar", "neovim"), "viw")
+    app.handle(Paste("5"))
+    assert text(app) == "5 bar"
+
+
+@pytest.mark.parametrize("key", [
+    "a", "é", " ", "C-a", "C-@", "C-_", "C-\\\\"[:3], "M-x", "M->", "C-M-h", "<enter>", "<tab>", "<bs>", "<esc>",
+    "<up>", "C-<left>", "M-<bs>", "S-<pgup>", "<pgdn>", "<home>", "<del>", "<f1>", "<f5>", "<f12>", "C-M-<right>"])
+def test_encode_reverses_decoder(key):
+    d = Decoder()
+    assert [k for k, _ in d.feed(encode(key)) + d.flush()] == [key]
 
 
 def test_decoder():

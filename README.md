@@ -1,7 +1,8 @@
 # V_Edit
 
 A terminal text editor with four modes you can switch between at any moment:
-**nano**, **neovim**, **emacs** and **terminal**.
+**nano**, **neovim**, **emacs** and **terminal**. It runs in your terminal or in a
+window of its own.
 
 There is one open file underneath, so the text, cursor, undo history, clipboard
 and last search all carry over. Cut a line with nano's `^K`, press `F2`, and
@@ -22,6 +23,20 @@ v_edit notes.txt
 To run it without installing: `pip install pyte pygments`, then `python3 -m v_edit notes.txt`.
 
 Choose the starting mode with `-m neovim`, or set `V_EDIT_MODE=neovim`.
+
+## Window (GUI)
+
+```bash
+v_edit --gui notes.txt
+```
+
+`v_edit-gui` does the same. The window has the same four modes and keys, plus
+menus, open/save dialogs, a scroll bar, adjustable text size (`Ctrl` `+` / `-`),
+and dark and light themes (View menu, or `V_EDIT_THEME=light` to start with).
+
+It uses Tk, which comes with Python but is a separate package on some systems:
+`sudo apt install python3-tk` on Debian/Ubuntu, `sudo dnf install python3-tkinter`
+on Fedora, `brew install python-tk` with Homebrew.
 
 ## Switching modes
 
@@ -63,6 +78,24 @@ using your terminal's own colour theme. Turn it off or on with `M-Y` in nano,
 `:syntax off` / `:syntax on` in neovim, or `M-x font-lock-mode` in emacs. Files
 over 2 million characters, or with a line over 5,000, stay plain.
 
+## System clipboard
+
+Cutting and copying in any mode also fills the system clipboard, and pasting uses
+whatever was copied last, here or in another program.
+
+- In the window, `Ctrl-Shift-C` / `X` / `V` (`Cmd-C` / `X` / `V` on macOS) and the
+  Edit menu work in every mode.
+- In a terminal, V_Edit uses `pbcopy` on macOS, `wl-copy` on Wayland, `xclip` or
+  `xsel` on X11, or tmux. Install one of those if you are on Linux.
+- Without any of them, such as over ssh, it asks your terminal to do the copying
+  (OSC 52), which many terminals support. Pasting from other programs then needs
+  the terminal's own paste key, often `Ctrl-Shift-V`.
+- Dragging over output in the terminal pane copies it.
+
+To keep the two apart, use `:set clipboard=` in neovim mode (`"+y` and `"+p` still
+reach the system; `:set clipboard=unnamedplus` turns sharing back on),
+`M-x select-enable-clipboard` in emacs mode, or the window's View menu.
+
 ## Mouse
 
 - Click a mode name at the top to switch to it, or a shortcut in nano's bar to run it.
@@ -91,6 +124,9 @@ pip install -e '.[test]'
 pytest
 ```
 
+The window tests need Tk and a display; without one they are skipped. On a server,
+use `xvfb-run pytest`.
+
 | File                              | Role                                        |
 |-----------------------------------|---------------------------------------------|
 | `v_edit/buffer.py`                | text, undo, search, file I/O                |
@@ -100,7 +136,10 @@ pytest
 | `v_edit/app.py`                   | buffers, clipboard, mode switching          |
 | `v_edit/syntax.py`                | syntax colours, using [Pygments]            |
 | `v_edit/mouse.py`                 | clicks, drags and the wheel                 |
-| `v_edit/ui.py`, `v_edit/keys.py`  | drawing and input decoding                  |
+| `v_edit/clipboard.py`             | system clipboard                            |
+| `v_edit/keys.py`                  | keyboard and mouse input decoding           |
+| `v_edit/view.py`                  | screen layout, shared by both front ends    |
+| `v_edit/ui.py`, `v_edit/gui.py`   | the terminal and window front ends          |
 
 [Pygments]: https://pygments.org
 [pyte]: https://github.com/selectel/pyte

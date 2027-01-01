@@ -1,5 +1,6 @@
 """GNU nano key bindings."""
 from .base import Direct
+from .keys import Paste
 
 HELP = [
     [("^G", "Help"), ("^O", "Write Out"), ("^W", "Where Is"), ("^K", "Cut"), ("^C", "Location"), ("M-U", "Undo"), ("M-A", "Set Mark")],
@@ -9,12 +10,18 @@ HELP = [
 
 class Nano(Direct):
     name = "nano"
+    CUT, COPY = "C-k", "M-6"
 
     def help_lines(self):
         return HELP
 
     def command(self):
         k = yield from self.key()
+        if k == "<esc>":        # Esc then a key means Alt plus that key
+            k = yield from self.key()
+            if k == "<esc>":
+                return
+            k = k if isinstance(k, Paste) else "M-" + k
         app, b = self.app, self.buf
         app.hl = None
         self.killed = False
@@ -104,9 +111,9 @@ class Nano(Direct):
                 self.kill((r, 0), (r + 1, 0))
             elif b.line:
                 self.kill((r, 0), (r, len(b.line)))
-                self.app.clips[-1] = (self.app.clips[-1][0] + "\n", False)
+                self.app.amend(self.app.clips[-1][0] + "\n")
             if self.killed:     # whole lines, so vim's `p` treats them as such
-                self.app.clips[-1] = (self.app.clips[-1][0], True)
+                self.app.amend(self.app.clips[-1][0], True)
 
     def copy(self):
         sel, b = self.selection(), self.buf

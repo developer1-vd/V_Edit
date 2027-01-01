@@ -52,6 +52,7 @@ def to_regex(pat, smart=False):
 class Vim(Keymap):
     name = "neovim"
     autoindent = True
+    CUT, COPY = "d", "y"
     cancel_keys = ("<esc>", "C-c", "C-[")
 
     def __init__(self, app):
@@ -161,20 +162,22 @@ class Vim(Keymap):
                 old, was = self.regs[low]
                 text, linewise = old + ("\n" if linewise and not was else "") + text, linewise or was
             self.regs[low] = (text, linewise)
-        self.app.copy(text, linewise)
+        # Named registers stay inside the editor; "+ and "* always reach the system.
+        system = True if reg in ("+", "*") else False if reg and reg.isalpha() else None
+        self.app.copy(text, linewise, system)
 
     def fetch(self, reg):
         if reg and reg.isalpha():
             if reg.lower() not in self.regs:
                 raise Abort(f"E353: Nothing in register {reg}")
             return self.regs[reg.lower()]
-        return self.app.clip
+        return self.app.system_clip() if reg in ("+", "*") else self.app.clip
 
     # ---- normal mode --------------------------------------------------------------
     def count(self, k):
         """Parse an optional count starting at key k; returns (count, next key)."""
         n = ""
-        while len(k) == 1 and k in "0123456789" and (k != "0" or n):
+        while len(k) == 1 and not isinstance(k, Paste) and k in "0123456789" and (k != "0" or n):
             n += k
             k = yield from self.key()
         return (min(int(n), 99999) if n else None), k
@@ -824,6 +827,10 @@ class Vim(Keymap):
         try:
             while True:
                 n, k = yield from self.count((yield from self.key()))
+                if isinstance(k, Paste):
+                    a, e, _ = self.selection()
+                    b.cur = b.replace(a, e, str(k))
+                    return False
                 k = ALIAS.get(k, k)
                 if k in ("<esc>", "C-c", "C-["):
                     break
@@ -1066,6 +1073,8 @@ class Vim(Keymap):
         elif name in ("se", "set"):
             if arg in ("mouse=a", "mouse="):
                 app.mouse = arg == "mouse=a"
+            elif re.fullmatch(r"(clipboard|cb)=\w*", arg):
+                app.sysclip = not arg.endswith("=")
             elif arg in ("nu", "number", "nonu", "nonumber", "nu!", "number!"):
                 app.numbers = not app.numbers if arg.endswith("!") else not arg.startswith("no")
             else:

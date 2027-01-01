@@ -1,8 +1,10 @@
 """Editor state shared by every mode. Has no screen code, so tests can drive it."""
 import os
+import sys
 
 from .buffer import Buffer
 from .emacs import Emacs
+from .keys import Paste
 from .nano import Nano
 from .vim import Vim
 
@@ -21,6 +23,9 @@ V_Edit: one buffer, four modes. (Close this buffer to get back.)
 
 Mouse: click a mode name, the text or the terminal; drag, double- or triple-click
 to select; wheel to scroll. Hold Shift to use your terminal's own selection.
+
+Copying and cutting also fill the system clipboard, and pasting uses it. In
+neovim mode `:set clipboard=` keeps them apart ("+y and "+p still reach it).
 
 Text, undo history, clipboard and last search carry over between modes.
 
@@ -43,7 +48,7 @@ TERMINAL  Shift-PgUp / Shift-PgDn scroll. All other keys go to the shell.
 
 
 class App:
-    def __init__(self, paths=(), mode="nano", terminal=None):
+    def __init__(self, paths=(), mode="nano", terminal=None, clipboard=None):
         self.msg = ""
         self.prompt = None          # (label, text, cursor) while asking for input
         self.hl = None              # compiled regex to highlight
@@ -53,6 +58,11 @@ class App:
         self.height = 24            # rows of text visible; kept current by the UI
         self.quit = False
         self.clips = []             # shared clipboard ring of (text, linewise)
+        self.clipboard = clipboard  # the system's: an object with set(text) and get()
+        self.sysclip = True         # copy to and paste from it by default
+        self._unsent = None         # text copied but not yet given to the system
+        self._synced = None         # clipboard content we already know about
+        self._pulled = False        # already looked at it during this key
         self.last_search = ""
         self.last_sub = None
         self.history = {}
@@ -117,12 +127,64 @@ class App:
         self.index = len(self.buffers) - 1
 
     # ---- clipboard -----------------------------------------------------------------
-    def copy(self, text, linewise=False):
-        if text:
-            self.clips = self.clips[-59:] + [(text, linewise)]
+    def copy(self, text, linewise=False, system=None):
+        """Remember copied text. `system` overrides whether other programs get it."""
+        if not text:
+            return
+        system = self.sysclip if system is None else system
+        if not system:
+            self.pull()     # so older system text won't look newer than this
+        self.clips = self.clips[-59:] + [(text, linewise)]
+        if system:
+            self._unsent = text
+
+    def amend(self, text, linewise=False):
+        """Replace the newest clipboard entry, e.g. when a cut grows."""
+        self.clips[-1] = (text, linewise)
+        if self.sysclip:
+            self._unsent = text
+
+    def flush_clipboard(self):
+        """Give copied text to the system. Once per batch of keys, as it is slow."""
+        text, self._unsent = self._unsent, None
+        if text is None or not self.clipboard:
+            return
+        text = text.encode("utf-8", "replace").decode()
+        self._synced = text
+        try:
+            self.clipboard.set(text)
+        except Exception as e:
+            self.msg = f"Copied in V_Edit, but not to the system clipboard: {e}"
+
+    def _read_system(self):
+        text = self.clipboard.get() if self.clipboard else None
+        return text.replace("\r\n", "\n") if text else None
+
+    def pull(self):
+        """Adopt text that another program has copied since we last looked."""
+        if not self.sysclip or self._unsent is not None or self._pulled:
+            return
+        self._pulled = True
+        text = self._read_system()
+        if text and text not in (self._synced, (self._synced or "").replace("\r\n", "\n")):
+            self._synced = text
+            self.clips = self.clips[-59:] + [(text, text.endswith("\n"))]
+
+    def system_clip(self):
+        """(text, linewise) now on the system clipboard, whatever `sysclip` says."""
+        self.flush_clipboard()
+        text = self._read_system()
+        if not text:
+            return self.clips[-1] if self.clips else ("", False)
+        return next((c for c in reversed(self.clips) if c[0] == text), (text, text.endswith("\n")))
+
+    def toggle_sysclip(self):
+        self.sysclip = not self.sysclip
+        self.msg = "System clipboard " + ("on" if self.sysclip else "off")
 
     @property
     def clip(self):
+        self.pull()
         return self.clips[-1] if self.clips else ("", False)
 
     # ---- view helpers ------------------------------------------------------------------
@@ -213,7 +275,8 @@ class App:
     # ---- input -------------------------------------------------------------------------------
     def handle(self, key, raw=b""):
         self.msg = ""
-        if key in SWITCH_KEYS:
+        self._pulled = False
+        if key in SWITCH_KEYS and not isinstance(key, Paste):
             self.switch(SWITCH_KEYS[key])
         elif key == "<f5>":
             if self.term_shown:
@@ -231,6 +294,35 @@ class App:
             self._set_mode(mode)
         self.buf.cur = self.buf.clamp(self.buf.cur)
 
+    # ---- menu actions (GUI) ---------------------------------------------------------------------
+    def to_editor(self):
+        """Leave the terminal, or any half-finished command, for the editing mode."""
+        if self.mode == "terminal":
+            self._set_mode(self.editor)
+        else:
+            self.keymap.start()
+
+    def undo(self, redo=False):
+        self.to_editor()
+        if not (self.buf.redo() if redo else self.buf.undo()):
+            self.msg = "Nothing to " + ("redo" if redo else "undo")
+
+    def copy_selection(self, cut=False):
+        if self.mode == "terminal":
+            text = self.term.selected_text()
+            if text:
+                self.copy(text, system=True)
+                self.msg = f"Copied {len(text)} characters"
+        elif self.keymap.selection() and not self.prompt:
+            self.handle(self.keymap.CUT if cut else self.keymap.COPY)
+            if self.clips:
+                self.copy(*self.clips.pop(), system=True)
+
+    def paste_system(self):
+        text = self.system_clip()[0]
+        if text:
+            self.handle(Paste(text))
+
     def rescue(self):
         """Dump unsaved buffers next to their files after a crash or hangup."""
         saved = []
@@ -241,6 +333,7 @@ class App:
                     with open(path, "wb") as f:
                         f.write(b.encoded())
                     saved.append(path)
+                    print(f"Unsaved changes kept in {path}", file=sys.stderr)
                 except OSError:
                     pass
         return saved
